@@ -2898,6 +2898,7 @@ function getTripDaySpans(wizardData) {
   return [{ day: 1, start: s, end: e }];
 }
 
+const MEAL_POINT_SNACK_RE = /臭豆腐|炸雞|鹹酥雞/;
 function pickMealRestaurant(destination, meal, dayStops, used, wizardData, day) {
   const foods = getLocalFoodList(destination);
   if (!foods.length) return null;
@@ -2922,8 +2923,11 @@ function pickMealRestaurant(destination, meal, dayStops, used, wizardData, day) 
     d: center ? getDistanceMeters(center, { lat: Number(p.lat), lng: Number(p.lng) }) : 0
   })).sort((a, b) => a.d - b.d);
   if (!pool.length) return null;
+  // 小吃可以當正餐，只避開明顯是點心的店；附近只有這些店才退回
+  const mealPool = pool.filter((x) => !MEAL_POINT_SNACK_RE.test(x.p.name));
+  const usable = mealPool.length ? mealPool : pool;
   // 最近的前 5 間隨機挑一間：每次生成不會都是同一家（與分流策略一致）
-  const pick = pool.slice(0, 5)[Math.floor(Math.random() * Math.min(5, pool.length))].p;
+  const pick = usable.slice(0, 5)[Math.floor(Math.random() * Math.min(5, usable.length))].p;
   return pick;
 }
 
@@ -3033,9 +3037,10 @@ function collectDesiredStopNotices(stops, wizardData) {
   }
   // 排好的時間沒開：景點和使用者指定的店不替使用者換掉，講清楚讓他決定（最多兩則）。
   // 這裡還沒算實際車程，行程頁的時間可能再晚一點
+  const arrivals = estimateArrivalClocks(mid);
   mid.filter((s) => s.businessHours && String(s.time || '').trim()
     && (s.userDesired || !food(s))
-    && stopHoursAt(s, ((timeStringToMinutes(String(s.time)) % 1440) + 1440) % 1440, wizardData) === 'closed')
+    && stopHoursAt(s, arrivals.get(s), wizardData) === 'closed')
     .slice(0, 2)
     .forEach((s) => notices.push(`「${s.name}」排在 ${String(s.time).replace('次日 ', '')}，查到的營業時間這時沒有開，建議出發前確認或調整順序。`));
   // 過夜行程：行程視窗結束在晚餐前（預設第 1 天 17:00），系統不排晚餐。講清楚，不要讓人以為漏了
@@ -3127,6 +3132,22 @@ function dropRedundantGuaranteedMeals(stops) {
 // AI 在同一餐排了兩間正餐（榕樹下米苔目 11:26、SP夏帕 13:36）：留最接近用餐時間的一間。
 // 使用者在「希望景點」指定的店一律保留；有指定的店時，AI 另外排的那間就拿掉。
 const BREAKFAST_NAME_RE = /早餐|早午餐|米食|粄|豆漿|蛋餅|飯糰|饅頭/;
+// 生成時的時間是停留時間接起來的，沒算車程。判斷有沒有開要用估算車程後的到達時間（當天分鐘）
+function estimateArrivalClocks(stops) {
+  const out = new Map();
+  let prev = null, prevLeave = 0;
+  (Array.isArray(stops) ? stops : []).forEach((s) => {
+    if (!s) return;
+    const scheduled = ((timeStringToMinutes(String(s.time || '').trim()) % 1440) + 1440) % 1440;
+    const sameDay = prev && (Math.round(Number(prev.dayIndex)) || 1) === (Math.round(Number(s.dayIndex)) || 1);
+    // 排程已經有等開門、等開飯的空檔，所以取「排定時間」和「上一站離開＋車程」較晚的，不是直接累加車程
+    const arrive = sameDay ? Math.max(scheduled, prevLeave + estimateLegMinutes(prev, s)) : scheduled;
+    out.set(s, arrive);
+    prevLeave = arrive + Math.max(10, Number(s.duration) || 30);
+    prev = s;
+  });
+  return out;
+}
 function dropExtraAiMeals(stops, wizardData = {}) {
   if (!Array.isArray(stops)) return stops;
   const dayOf = (s) => Math.round(Number(s && s.dayIndex)) || 1;
@@ -3138,14 +3159,16 @@ function dropExtraAiMeals(stops, wizardData = {}) {
   // 有營業時間就看營業時間，真的有開的早午餐店留著；查不到才看時間和店名。
   // 使用者指定的店不動，由 collectDesiredStopNotices 提醒。
   let moved = false;
+  const arrivals = estimateArrivalClocks(stops);
   stops.forEach((s) => {
     if (!s || s.userDesired || s.type === 'start' || s.type === 'end' || !String(s.time || '').trim() || !isFoodStop(s)) return;
-    const hours = stopHoursAt(s, clockOf(s), wizardData);
+    const arrive = arrivals.get(s) ?? clockOf(s);
+    const hours = stopHoursAt(s, arrive, wizardData);
     if (hours === 'open') return;
     const snack = MEAL_SNACK_NAME_RE.test(String(s.name || ''));
-    if (hours === 'unknown' && (snack || BREAKFAST_NAME_RE.test(String(s.name || '')) || clockOf(s) >= 10 * 60 + 30)) return;
+    if (hours === 'unknown' && (snack || BREAKFAST_NAME_RE.test(String(s.name || '')) || arrive >= 10 * 60 + 30)) return;
     const others = stops.filter((o) => o !== s && dayOf(o) === dayOf(s) && isRealMeal(o) && clockOf(o) >= 10 * 60 + 30
-      && stopHoursAt(o, clockOf(o), wizardData) !== 'closed');
+      && stopHoursAt(o, arrivals.get(o) ?? clockOf(o), wizardData) !== 'closed');
     const lunchOk = stopHoursAt(s, 12 * 60, wizardData) !== 'closed';
     if (snack || others.length || !lunchOk) {
       drop.add(s);
@@ -3158,7 +3181,9 @@ function dropExtraAiMeals(stops, wizardData = {}) {
   });
   MEAL_WINDOWS.forEach((meal) => {
     [...new Set(stops.map(dayOf))].forEach((day) => {
+      // 11:30 前的早餐店是另一餐，不和午餐比較
       const inWindow = stops.filter((s) => dayOf(s) === day && isRealMeal(s)
+        && !(BREAKFAST_NAME_RE.test(String(s.name || '')) && clockOf(s) < 11 * 60 + 30)
         && (s.aiMealKey ? s.aiMealKey === meal.key : (clockOf(s) >= meal.aiFrom && clockOf(s) <= meal.aiTo)));
       if (inWindow.length < 2) return;
       const target = meal.anchor + 30;
@@ -3185,14 +3210,51 @@ function moveSightsIntoOpenHours(stops, wizardData) {
   let moved = false;
   for (const stop of stops) {
     if (!stop || stop.type === 'start' || stop.type === 'end' || isFoodStop(stop) || isLodgingStop(stop)) continue;
-    if (stopHoursAt(stop, clockOf(stop), wizardData) !== 'closed') continue;
+    const arrivals = estimateArrivalClocks(out);
+    const arrive = arrivals.get(stop) ?? clockOf(stop);
+    if (stopHoursAt(stop, arrive, wizardData) !== 'closed') continue;
     const win = extractDayHoursWindow(stop.businessHours, stopServiceDate(stop, wizardData));
-    if (!win || win.closed || win.open <= clockOf(stop)) continue; // 公休或已經打烊，往後挪也沒用
+    if (win && win.closed) {
+      // 當天公休（重新分配天數可能把它換到公休那天）：排到這趟有開、放得下的另一天，沒有就拿掉。
+      // 使用者指定的不動，由提醒告訴他
+      if (stop.userDesired) continue;
+      const windows = getTripDayWindows(wizardData);
+      const cost = (s) => Math.max(10, Number(s.duration) || 30) + 15;
+      const otherDay = windows.multi ? windows.dayWindows.find((w) => {
+        if (w.day === dayOf(stop)) return false;
+        const other = extractDayHoursWindow(stop.businessHours, stopServiceDate({ dayIndex: w.day }, wizardData));
+        if (other && other.closed) return false;
+        const load = out.filter((x) => x && x.type !== 'start' && x.type !== 'end' && dayOf(x) === w.day).reduce((sum, x) => sum + cost(x), 0);
+        return load + cost(stop) <= timeStringToMinutes(w.end) - timeStringToMinutes(w.start);
+      }) : null;
+      if (otherDay) {
+        out.splice(out.indexOf(stop), 1);
+        const head = out.findIndex((x) => x && x.type !== 'end' && dayOf(x) >= otherDay.day);
+        const at = head >= 0 ? head : out.findIndex((x) => x && x.type === 'end');
+        stop.dayIndex = otherDay.day;
+        out.splice(at >= 0 ? at : out.length, 0, stop);
+        moved = true;
+        console.info('[營業時間] 「' + stop.name + '」當天公休，改排第 ' + otherDay.day + ' 天');
+      } else {
+        out.splice(out.indexOf(stop), 1);
+        moved = true;
+        console.info('[營業時間] 「' + stop.name + '」當天公休，拿掉');
+      }
+      continue;
+    }
+    if (!win || win.open <= arrive) continue; // 已經打烊，往後挪也沒用
     const from = out.indexOf(stop);
     const stay = Math.max(10, Number(stop.duration) || 30);
-    // 拿掉這站後，後面的站會提早 stay 分鐘，所以要用提早後的時間比
-    const to = out.findIndex((s, i) => i > from && s && s.type !== 'end' && dayOf(s) === dayOf(stop)
-      && clockOf(s) - stay >= win.open && clockOf(s) - stay + 30 <= win.close);
+    // 拿掉這站後，後面的站會提早 stay 分鐘，所以要用提早後的時間比。
+    // 開門後的位置可能有好幾個，選最順路的，不一定是最早的
+    let to = -1, bestDetour = Infinity;
+    out.forEach((s, i) => {
+      if (i <= from || !s || s.type === 'end' || dayOf(s) !== dayOf(stop)) return;
+      const at = (arrivals.get(s) ?? clockOf(s)) - stay;
+      if (at < win.open || at + 30 > win.close) return;
+      const detour = mealInsertDetourMeters(out[i - 1], s, stop);
+      if (detour < bestDetour) { bestDetour = detour; to = i; }
+    });
     if (to < 0) continue;
     out.splice(from, 1);
     out.splice(to - 1, 0, stop);
@@ -3663,6 +3725,14 @@ function placeNameMatchesQuery(displayName, queryName) {
   return false;
 }
 
+// 當天公休也先留下：使用者指定的站（之後提醒），或這趟另一天有開（moveSightsIntoOpenHours 會換天）
+function keepClosedStop(stop, wizardData) {
+  const name = _osmNorm(stop && stop.name);
+  const wishes = String((wizardData && wizardData.desiredSpots) || '').split(/[、，,;；\/\n]+/).map(_osmNorm).filter((t) => t.length >= 2);
+  if (name.length >= 2 && wishes.some((t) => name.includes(t) || t.includes(name))) return true;
+  return isLongTrip(wizardData && wizardData.days) && !isClosedAllTripDays(stop, wizardData);
+}
+
 async function verifyAndFilterStopsWithPlaces(stops, destination, wizardData = {}) {
   const key = window.TRAVEL_APP_CONFIG?.GOOGLE_MAPS_API_KEY;
   if (!key || !destination || !Array.isArray(stops)) return stops;
@@ -3700,7 +3770,7 @@ async function verifyAndFilterStopsWithPlaces(stops, destination, wizardData = {
         stop.businessHours = _localHit.businessHours;
         if (wizardData.departureDate) {
           const dayWindow = extractDayHoursWindow(stop.businessHours, stopServiceDate(stop, wizardData));
-          if (dayWindow && dayWindow.closed) return null;
+          if (dayWindow && dayWindow.closed && !keepClosedStop(stop, wizardData)) return null;
         }
       }
       stop.placeVerified = true;
@@ -3717,7 +3787,7 @@ async function verifyAndFilterStopsWithPlaces(stops, destination, wizardData = {
         && Number.isFinite(Number(stop.lat)) && Number.isFinite(Number(stop.lng))) {
       if (stop.businessHours && wizardData.departureDate) {
         const dayWindow = extractDayHoursWindow(stop.businessHours, stopServiceDate(stop, wizardData));
-        if (dayWindow && dayWindow.closed) return null; // 出發日休息 → 照舊過濾
+        if (dayWindow && dayWindow.closed && !keepClosedStop(stop, wizardData)) return null; // 出發日休息 → 照舊過濾
       }
       stop.placeVerified = true;
       stop.coordVerified = true; // searchText 來源座標，與本函式驗證同級
@@ -3765,7 +3835,7 @@ async function verifyAndFilterStopsWithPlaces(stops, destination, wizardData = {
         stop.businessHours = hours.join('\n');
         if (wizardData.departureDate) {
           const dayWindow = extractDayHoursWindow(stop.businessHours, stopServiceDate(stop, wizardData));
-          if (dayWindow && dayWindow.closed) return null;
+          if (dayWindow && dayWindow.closed && !keepClosedStop(stop, wizardData)) return null;
         }
       }
       stop.placeVerified = true;
@@ -4527,9 +4597,36 @@ function rebalanceOvernightDays(stops, wizardData) {
   return stops;
 }
 
+// AI 把店名打錯一個字（「…產業聚熱」）：字數相同、只差一個字，而且本地資料只有一個這樣的名稱，才改回正確名稱。
+// 短名稱不改：「東清33號」和「東河33號」只差一字，卻是不同的店。
+function isOneCharTypo(a, b) {
+  if (a.length !== b.length || a === b) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++diff > 1) return false;
+  return diff === 1;
+}
+function correctNearMissStopNames(stops, destination, wizardData = {}) {
+  const norm = (s) => String(s || '').replace(/臺/g, '台').replace(/\s/g, '');
+  const known = new Map();
+  [...getLocalPoiList(destination), ...getLocalFoodList(destination)].forEach((p) => {
+    if (p && p.name) known.set(norm(p.name), p.name);
+  });
+  const wishes = norm(wizardData && wizardData.desiredSpots);
+  stops.forEach((s) => {
+    const name = norm(s && s.name);
+    if (name.length < 8 || known.has(name) || wishes.includes(name)) return; // 使用者自己打的名稱不改
+    const hits = [...known.keys()].filter((k) => isOneCharTypo(name, k));
+    if (hits.length !== 1) return;
+    console.info('[店名] 「' + s.name + '」改回「' + known.get(hits[0]) + '」');
+    s.name = known.get(hits[0]);
+  });
+  return stops;
+}
+
 async function optimizeGeneratedTripStops(stops, wizardData = {}, livePlaces = []) {
   const sourceStops = Array.isArray(stops) ? stops.filter(Boolean) : [];
   if (!sourceStops.length) return [];
+  correctNearMissStopNames(sourceStops, wizardData.dest || wizardData.destCustom || wizardData.region || '', wizardData);
   // When Places API POIs are available, match AI-selected names back to those objects
   // to assign authoritative coordinates before any further processing.
   const preMatchedStops = livePlaces.length > 0

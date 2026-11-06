@@ -1360,6 +1360,9 @@ app.post('/api/crowd/record', crowdLimiter, requireFirebaseUser, async (req, res
     if (!snap.exists) return res.status(404).json({ error: 'trip not found' });
     const data = snap.data() || {};
     if (!isTripOwner(req.user, data)) return res.status(403).json({ error: 'not your trip' });
+    // 測試帳號不算人數（server/.env 的 CROWD_EXCLUDE_EMAILS，逗號分隔）
+    const excluded = String(process.env.CROWD_EXCLUDE_EMAILS || '').split(',').map(normalizeEmail).filter(Boolean);
+    if (excluded.includes(normalizeEmail(req.user.email || ''))) return res.json({ ok: true, recorded: false });
     const dest = crowd.stopKey(data.region || (data.wizardData && data.wizardData.dest));
     if (!dest) return res.json({ ok: true, recorded: false });
     const counts = crowd.countsFromTrip(data.stops, data.wizardData && data.wizardData.departureDate);

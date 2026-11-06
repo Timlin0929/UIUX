@@ -8968,3 +8968,5 @@ body.poster-viewer-open { overflow: hidden; }
   #stopPlaceNotice .stop-place-notice-close { order: 1; }
   #stopPlaceNotice .stop-place-notice-action { order: 2; }
 }
+/* 依實際車程算出來，到達時可能沒開 */
+.stop-hours-warning { margin: 2px 0; font-size: 12px; color: var(--red); text-wrap: pretty; }

@@ -13850,6 +13850,8 @@
     if (startMin >= close || endMin <= open) {
       return `⚠️ 可能在非營業時間（${minutesToClock(open)}–${minutesToClock(close)}）`;
     }
+    if (endMin > close) return `⚠️ 預計停留超過打烊時間（${minutesToClock(close)}）`;
+    if (startMin < open) return `⚠️ 到達時還沒開門（${minutesToClock(open)} 開）`;
     return '';
   }
 
@@ -14670,6 +14672,7 @@
                 ${stop.isMergedAttraction && stop.mergedSubSpots && stop.mergedSubSpots.length ? `<div class="merged-subspots-row" style="font-size:12px;color:var(--ink3);margin:2px 0;">🧩 含 ${stop.mergedSubSpots.join('、')}</div>` : ''}
                 <div class="spot-tags">${endpointTagHtml}${actionButtonsHtml}${tag.text ? `<span class="tag" ${tagStyle}>${tag.text}</span>` : ''}</div>
                 ${parkingInlineHtml}
+                ${!isEndpointStop && stop.businessHours && getBusinessHoursWarning(stop) ? `<div class="stop-hours-warning">${escapeHtml(getBusinessHoursWarning(stop))}</div>` : ''}
                 ${!isEndpointStop && stop.businessHours ? `<div class="stop-hours-row">${typeof formatDayBusinessHours === 'function' ? formatDayBusinessHours(stop.businessHours, getStopServiceDate(stop)) : ''}</div>` : ''}
                 ${!isEndpointStop ? formatAccessNote(stop) : ''}
                 ${feeRowHtml}
