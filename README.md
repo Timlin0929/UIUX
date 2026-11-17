@@ -1,6 +1,10 @@
-# TravelLink AI — UI/UX 原型與功能指南
+# TravelLink AI — 台東微旅行規劃與旅途協作
 
-TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型。使用者可以從範本或 AI 建立個人／多人行程，在地圖上編輯及實際執行旅程，記錄照片與停車位置，最後產出旅程拼貼圖或回顧短片。
+TravelLink AI 是以台東為核心的微旅行網頁專案，涵蓋行前規劃、旅途中調整與旅後回憶。使用者可以從官方範本或 AI 建立個人／多人行程，在地圖上調整景點與時間，出發後逐站導航、打卡、記錄照片與停車位置，最後製作旅程拼貼圖或回顧短片。
+
+旅途中，系統也能依 Google Maps 路況、本站行程預排意向與觀光署歷史遊客量，主動提出交通或分流建議。這項功能由程式規則判斷，不呼叫 GPT、Gemini、Vertex 或其他模型；AI 行程生成與隨行管家則是專案中既有的獨立功能。
+
+前端採原生 HTML、CSS、JavaScript，沒有框架或前端建置步驟；後端以 Node.js／Express 提供 API 代理，搭配 Firebase 處理登入、資料保存與共編。
 
 - 正式網站：[https://travel-link-ai.duckdns.org/](https://travel-link-ai.duckdns.org/)
 - 探索與建立行程：[ai-travel-explore-final.html](https://travel-link-ai.duckdns.org/ai-travel-explore-final.html)
@@ -8,6 +12,14 @@ TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型
 - 主要前端：[app/](app/)
 - 文件索引：[docs/README.md](docs/README.md)
 - 部署指南：[DEPLOY.md](DEPLOY.md)
+
+## 專案亮點
+
+- **從規劃到出遊**：四步驟精靈、官方範本、地圖編輯、營業時間提醒、導航與逐站打卡。
+- **主動交通與分流建議**：觀察即將前往路段的延誤，優先找較快路線，再依可用訊號提出錯開到訪或附近替代點，讓旅客選擇是否套用。
+- **多人協作**：成員偏好彙整、邀請碼、角色權限、即時共編與唯讀分享。
+- **保留手動安排**：只順延實際衝突的後續站點；手動起訖時間也受背景壓縮保護。
+- **旅後回憶**：照片分類、共同行程相簿、九宮格拼貼與回顧短片。
 
 > 正式站的 nginx 網站根目錄直接指向 `app/`。請勿任意搬動 `app/` 內的入口 HTML、同名 CSS／JS 或資料檔，否則既有網址與相對引用會失效。
 
@@ -20,6 +32,8 @@ TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型
 3. 檢查右側預覽後建立行程。生成期間可關閉精靈，稍後從浮動進度卡返回。
 4. 在「我的微旅行」開啟行程，進入編輯器調整站點、時間、順序、停留時間與交通方式。
 5. 出發時按「開始行程」，依序導航、定位、打卡；完成後可到「旅記」整理照片、評分並製作回憶。
+
+路況符合條件時，行程頁會直接顯示建議卡，無需先開啟聊天視窗。可查看方案、套用至預覽或略過；確認新規劃後才儲存。
 
 ### 多人行程
 
@@ -37,6 +51,7 @@ TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型
 2. 在編輯器網址加上 `?demo=1`；若本來已有 query string，改加 `&demo=1`。
 3. 按「展示模擬」，用搖桿（或鍵盤方向鍵）、暫停／繼續與 `1×`、`2×`、`5×`、`10×` 速度跑完整趟行程；工具列可收合，手機會自動顯示地圖。
 4. 系統會模擬移動、抵達、照片提醒、路線逐段變灰與完成事件；結束後可看展示回顧。
+5. 工具列的「路況情境」可切換途中壅塞、景點周邊壅塞、周邊壅塞＋熱門景點、較快替代路線。卡片會明確標示示範資料；「真實路況」選項會關閉示範情境。
 
 展示模式是 sandbox：狀態只存在目前分頁，不會把模擬打卡、完成狀態、照片提示或路線修改寫入正式 localStorage／Firestore。關閉展示後會回復原本的正式行程狀態。
 照片上傳與回憶製作不屬於 sandbox；現場請用展示專用行程與示範照片。
@@ -82,12 +97,11 @@ TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型
 | 調整順序 | 進入重新規劃模式後拖曳或用按鈕調整站序，再套用或取消 | 行程 → 調整順序 | `enterReplanMode()`、`applyReplan()` |
 | 新增／刪除／替換景點 | 搜尋 Places、探索附近景點、從景點牆或地圖替換；刪除前確認 | 行程編輯工具 | `openAddPlaceDialog()`、`openModifyWindow()`、`confirmRemoveStop()` |
 | 停留與排程連動 | 修改一站後，後續站只在早於或等於前站時依序順延 | 單站編輯／停留時間調整 | `adjustOverlappingStops()`、`cascadeOverlappingStopTimes()` |
-| 分段交通 | 可設定整趟主要交通，也可逐段設定步行、汽車、機車、大眾運輸等 | 行程卡與路線 | `setTripPrimaryVehicle()`、`setSegmentTransitMode()` |
+| 分段交通 | 全程主要交通可選汽車、計程車或機車，並可逐段調整步行與車輛移動 | 行程卡與路線 | `setTripPrimaryVehicle()`、`setSegmentTransitMode()` |
 | AI 重新規劃 | 依現況、天氣、偏好與排除景點重生行程；共編時有重生成鎖 | 行程 → 重新規劃 | `replanWithAI()`、`app/collab.js` |
 | AI 隨行管家 | 用自然語言新增、刪除、替換、改時間、重排或詢問建議 | 右上角 → AI 隨行管家 | `handleAiSendMessage()`、`applyAiItineraryActions()` |
 | 營業時間 | 解析每站營業時間，標記公休或風險，不自行猜測不明資料 | 行程卡／重新規劃 | `app/business-hours.js` |
 | Google Maps 路線 | 在 Google Maps 開啟整趟路線，或分享地圖連結 | 行程上方操作列 → 更多 | `openFullTripNavigation()`、`openMapShareDialog()` |
-| 網址匯入 | 從支援的地圖／行程網址帶入資料 | 行程 → 更多 → 網址匯入 | `openTravelTools('import')` 相關函式 |
 | 匯出行程圖 | 產生行程圖片，可預覽、縮放、下載與分享 | 行程 → 更多 → 匯出行程圖 | travel tools 與 lightbox 相關函式 |
 
 ### 4. 地圖、導航與出遊模式
@@ -105,6 +119,28 @@ TravelLink AI 是以台東微旅行為核心的無建置、無框架網頁原型
 | 現在景點 | 顯示當前景點詳情、語音導覽、打卡、回憶與評分入口 | 導覽 → 現在景點 | `renderCurrentSpotView()` |
 | 語音導覽 | 以瀏覽器語音合成朗讀景點資訊 | 現在景點 → 語音導覽 | `playVoiceGuide()`、`stopVoiceGuide()` |
 | 展示模擬 | 虛擬 GPS、虛擬時間、方向控制、速度切換、抵達／照片提醒與展示回顧 | `?demo=1` → 行程 → 展示模擬 | `tripSimulation`、`enableSimulation()`、`createSimulationPanel()` |
+
+### 規則式主動交通與人潮分流
+
+系統將「道路延誤」「景點歷史熱門度」「本站預排意向」分別處理，避免把塞車或預排行程誤稱為景點現場人數。
+
+| 資料來源 | 用途 | 限制 |
+|---|---|---|
+| Google Maps Directions | 比較同一條選定路線的一般車程與含路況車程，並比較替代路線 | 必須有有效的 `duration_in_traffic`；車程延長不等於景點擁擠 |
+| Google Routes 分段路況（選用） | 辨識緩慢路段主要位於途中，或集中在抵達景點前 | 需另啟用 Routes API 與前端 `ROUTES_TRAFFIC_ENABLED`；未啟用或查詢失敗時退回整段車程判斷 |
+| 觀光署歷史月遊客量 | 提供景點熱門度線索，顯示統計年份與月份 | 部分統計涵蓋整個據點及周邊，並非單一景點即時人數；無可靠對應時不採用 |
+| 本站同日同時段預排行程 | 提供旅客規劃意向的聚集訊號 | 只涵蓋本站使用者，不能推算現場總人數 |
+| TDX 與其他停車資料 | 繼續供停車資訊功能使用 | 不再直接併入人潮分流評分 |
+
+判斷與互動流程：
+
+1. 檢查今天、尚未完成、即將前往的汽車／計程車路段。未來日期、步行、機車、唯讀或資料過期等情況不觸發今日即時分流修改。
+2. 初始門檻為車程同時增加 **至少 10 分鐘與 25%**。若已有至少快 5 分鐘的替代路線，優先建議換路線、保留景點。
+3. 沒有明顯更快路線時，再參考歷史熱門度與本站預排訊號。若分段資料顯示壅塞集中在景點周邊，也可提出「周邊壅塞建議」，並明確說明這是交通狀況。
+4. 方案從同日後續站與既有附近候選產生，檢查重複景點、距離、營業時間、手動時刻與行程時間條件，一張卡最多兩個方案。沒有合格方案時只提供狀況說明。
+5. 按「套用」先進重新規劃預覽，確認後才儲存；取消可還原。略過後，同一路段在 30 分鐘內不再提醒。
+
+門檻集中於 `app/ai-travel-planner-v8.js` 的 `DIVERSION_RULES`。Google 即時路況與示範路況放在分頁記憶體；即時路況明細不長期寫入行程文件。此功能不會自動替旅客改景點，也不保證換點或延後後一定較不擁擠。
 
 ### 5. 預算、天氣、旅伴與社群
 
@@ -210,6 +246,8 @@ UIUX/
 | `/api/generation-runs/*` | 建立、綁定、記錄與完成一趟 API 成本統計 | `server/server.js`、`generation-runs.js` |
 | `/api/collab/*` | 邀請碼驗證、公開分享與加入申請 | `server/server.js` |
 | `/api/parking-report*` | 停車回報、新增、讀取自己的回報與刪除 | `server/server.js` |
+| `POST /api/crowd/record` | 記錄本站行程預排意向 | `server/server.js` |
+| `GET／POST /api/crowd/signals` | 讀取本站預排與可對應的觀光署歷史遊客量；需要登入 | `server/server.js`、`server/crowd-external.js` |
 | `/api/recap/*` | 建立短片工作、查詢狀態與下載 | `server/recap-jobs.js` |
 
 ## 開發與設定
@@ -224,6 +262,8 @@ npm install
 Copy-Item .env.example .env
 npm start
 ```
+
+以上命令啟動 Node API 代理。完整網頁與 `/api/*` 需由反向代理整合；`npm start` 不會啟動前端開發伺服器。前端靜態網站根目錄使用 `app/`，設定方式見部署指南。
 
 前端設定放在 `app/weather.env.js`，後端私密設定放在 `server/.env`。Firebase、Google Maps、Vertex AI、Places、TDX、CWA 與短片渲染所需設定請參考 [server/README.md](server/README.md) 與 [DEPLOY.md](DEPLOY.md)。不要把 API key、service account 或 `.env` 提交到 Git。
 
@@ -240,10 +280,16 @@ node tools/test-issue-fixes.js
 node tools/test-planner-replan.js
 node tools/test-trip-event-access.js
 node tools/test-unfinished-trips.js
+node tools/test-diversion-advice.js
+node tools/test-manual-time-refit.js
+node tools/test-route-stage-actions.js
+node --test server/test/crowd-external.test.js
 node server/test/parking-report.test.js
 ```
 
 正式驗收以 `https://travel-link-ai.duckdns.org/` 為準：先 `Ctrl+F5` 強制重新整理，再走一次受影響的完整使用流程，並確認 DevTools Console 沒有紅色錯誤、`permission-denied` 或 uncaught exception。雙帳號共編測試必須使用兩個不同 Chrome Profile。
+
+最近的分流驗收包含展示情境、方案預覽／確認／取消、手動時間順延與重載、雙 Profile 唯讀分享資料比對，以及真實 Google 查詢回報路況順暢。**尚未遇到真實延誤超過門檻的觸發情況**；雙 Profile 比對也不等於手機 App 或多人同時編輯驗收。詳細範圍見[分流驗收紀錄](docs/crowd-diversion-acceptance-2026-11-17.md)（更新至 2026-11-18）。
 
 ## 資料保存位置
 
@@ -252,11 +298,13 @@ node server/test/parking-report.test.js
 - localStorage：訪客／帳號隔離的行程快取、去過景點、待恢復生成、OSM 與天氣快取、正式路線進度。
 - IndexedDB：待上傳照片 Blob 與已完成的回顧短片。
 - 分頁記憶體：展示模擬的 GPS、時間、打卡與完成事件；關閉分頁即消失。
+- 分流建議：略過紀錄以 localStorage 保存冷卻時間；即時路況明細、建議卡及示範情境保留在記憶體。
 
 ## 已知限制
 
 - 目前內容、天氣、票價、餐廳與停車資料主要集中在台東。
 - 交通時間部分仍是估算值，Google Directions 不可用時會退回直線示意。
+- 人潮分流使用交通、歷史統計與本站預排意向作為線索，目前沒有景點即時現場人數；資料不足時會降級說明。
 - 照片離線續傳可在網頁重新上線、回到前景或重新開啟時恢復；專案未註冊 Service Worker，因此關閉瀏覽器後不會由作業系統在背景自行上傳。
 - EXIF 自動分類以 JPEG 支援最完整；缺少拍攝時間／GPS 的照片會依檔案時間推測或進入「待整理」。
 - 影片渲染在單一 Windows 主機上排隊處理，沒有多機備援。
